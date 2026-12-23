@@ -1,0 +1,18 @@
+# Signing keys and local configuration
+*.jks
+*.keystore
+local.properties
+
+# Build outputs
+.gradle/
+.gradle-home/
+build/
+**/build/
+*.apk
+*.aab
+
+# IDE and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
