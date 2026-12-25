@@ -7,7 +7,7 @@
  <queries>
   <package android:name="com.taobao.taobao"/><package android:name="com.mipay.wallet"/>
  </queries>
- <application android:theme="@style/AppTheme" android:label="每日签到" android:icon="@drawable/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="true">
+ <application android:theme="@style/AppTheme" android:label="每日签到" android:icon="@drawable/ic_launcher" android:allowBackup="false">
   <activity android:name=".MainActivity" android:exported="true">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>

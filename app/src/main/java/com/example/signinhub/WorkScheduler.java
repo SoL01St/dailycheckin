@@ -71,6 +71,25 @@ public final class WorkScheduler {
         }
     }
 
+    /**
+     * 自愈：开关开着但任务丢了（进程被杀/被系统清理）时补排一次。
+     * 阻塞调用，别放主线程。
+     */
+    public static void ensureScheduled(Context ctx) {
+        android.content.SharedPreferences p = ctx.getSharedPreferences("signin", Context.MODE_PRIVATE);
+        if (!p.getBoolean("auto_enabled", false)) return;
+        try {
+            java.util.List<androidx.work.WorkInfo> infos =
+                    WorkManager.getInstance(ctx.getApplicationContext())
+                            .getWorkInfosForUniqueWork(WORK_NAME).get();
+            boolean active = false;
+            for (androidx.work.WorkInfo i : infos) if (!i.getState().isFinished()) { active = true; break; }
+            if (!active) schedule(ctx, p.getInt("auto_hour", 9), p.getInt("auto_minute", 0));
+        } catch (Throwable e) {
+            android.util.Log.w("WorkScheduler", "ensureScheduled failed: " + e);
+        }
+    }
+
     public static void cancel(Context context) {
         try {
             WorkManager.getInstance(context.getApplicationContext()).cancelUniqueWork(WORK_NAME);

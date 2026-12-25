@@ -87,6 +87,8 @@ public class MainActivity extends Activity {
     private final Map<String, View> siteRows = new HashMap<>();
     private final Map<String, TextView> siteStatusViews = new HashMap<>();
     private boolean sortingSites = false;
+    private boolean signingIn = false;
+    private boolean logOnlyFailed = false;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
@@ -96,6 +98,7 @@ public class MainActivity extends Activity {
                 if (tab == 0) renderHome();
                 else renderLog();
             } else if (SigninService.ACTION_DONE.equals(action)) {
+                signingIn = false;
                 if (tab == 0) renderHome();
                 else renderLog();
             }
@@ -121,6 +124,7 @@ public class MainActivity extends Activity {
         if (themeChanged) build(true);
         registerReceivers();
         requestNotificationPermission();
+        new Thread(() -> { try { WorkScheduler.ensureScheduled(this); } catch (Throwable ignored) {} }).start();
         if (tab == 0) renderHome();
         else renderLog();
     }
@@ -171,11 +175,23 @@ public class MainActivity extends Activity {
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        root.addView(buildTabBar(), new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout tabBar = buildTabBar();
+        root.addView(tabBar, new LinearLayout.LayoutParams(-1, -2));
+        // edge-to-edge：底部 tab 栏要避开系统导航栏手势区
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                bottom = insets.getInsets(android.view.WindowInsets.Type.systemBars()).bottom;
+            } else {
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            tabBar.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6) + bottom);
+            return insets;
+        });
         setContentView(root);
     }
 
-    private View buildTabBar() {
+    private LinearLayout buildTabBar() {
         LinearLayout bar = ui.row();
         bar.setBackgroundColor(ui.dark ? ui.card : ui.card);
         bar.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
@@ -326,10 +342,16 @@ public class MainActivity extends Activity {
         ui.add(mids, line2, 3);
 
         // 右：一键签到（原「近 7 日」概览位置）
-        TextView all = ui.pill("一键签到", ui.accent, ui.onAccent, 13, 15);
+        TextView all;
+        if (signingIn) {
+            all = ui.pill("签到中…", ui.cardAlt, ui.muted, 13, 15);
+            all.setEnabled(false);
+        } else {
+            all = ui.pill("一键签到", ui.accent, ui.onAccent, 13, 15);
+            all.setOnClickListener(v -> signinAll());
+        }
         all.setGravity(Gravity.CENTER);
         all.setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9));
-        all.setOnClickListener(v -> signinAll());
         LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(ui.dp(112), ui.dp(46));
         allLp.gravity = Gravity.CENTER_VERTICAL;
         card.addView(all, allLp);
@@ -536,19 +558,36 @@ public class MainActivity extends Activity {
 
         page.addView(ui.text("签到记录", 21, ui.ink, true));
 
+        // 筛选：全部 / 只看失败
+        LinearLayout chips = ui.row();
+        chips.addView(logFilterChip("全部", !logOnlyFailed, () -> {
+            logOnlyFailed = false;
+            renderLog();
+        }));
+        LinearLayout.LayoutParams chip2Lp = new LinearLayout.LayoutParams(-2, -2);
+        chip2Lp.leftMargin = ui.dp(8);
+        chips.addView(logFilterChip("只看失败", logOnlyFailed, () -> {
+            logOnlyFailed = true;
+            renderLog();
+        }), chip2Lp);
+        ui.add(page, chips, 10);
+
         SigninStore store = new SigninStore(this);
-        List<SigninStore.Entry> list = store.recent(120);
+        List<SigninStore.Entry> list = store.recent(120, logOnlyFailed);
         if (list.isEmpty()) {
             LinearLayout empty = ui.column();
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(0, ui.dp(60), 0, ui.dp(60));
-            empty.addView(ui.text("还没有签到记录", 13, ui.muted, false));
+            empty.addView(ui.text(logOnlyFailed ? "没有失败的记录" : "还没有签到记录",
+                    13, ui.muted, false));
             ui.add(page, empty, 10);
             return;
         }
 
         int todayCount = 0;
-        for (SigninStore.Entry e : list) if (e.ts >= SigninStore.todayStart()) todayCount++;
+        for (SigninStore.Entry e : store.recent(120, false)) {
+            if (e.ts >= SigninStore.todayStart()) todayCount++;
+        }
         ui.add(page, ui.text("共 " + list.size() + " 条 · 今天 " + todayCount + " 条",
                 11, ui.muted, false), 3);
 
@@ -563,6 +602,16 @@ public class MainActivity extends Activity {
             }
             ui.add(page, logRow(e), 4);
         }
+    }
+
+    /** 记录页顶部的筛选 chip。 */
+    private TextView logFilterChip(String label, boolean selected, Runnable onClick) {
+        TextView t = ui.pill(label,
+                selected ? (ui.dark ? ui.cardAlt : ui.accentSoft) : ui.card,
+                selected ? ui.accent : ui.muted, 11, 12);
+        t.setPadding(ui.dp(14), ui.dp(6), ui.dp(14), ui.dp(6));
+        t.setOnClickListener(v -> onClick.run());
+        return t;
     }
 
     private View logRow(SigninStore.Entry e) {
@@ -606,6 +655,21 @@ public class MainActivity extends Activity {
             ui.add(right, b, 2);
         }
         row.addView(right, new LinearLayout.LayoutParams(-2, -2));
+        row.setOnLongClickListener(v -> {
+            new AlertDialog.Builder(this)
+                    .setTitle("删除这条记录？")
+                    .setMessage((e.name == null ? e.host : e.name) + " · " + timeOnly(e.ts))
+                    .setPositiveButton("删除", (d, w) -> {
+                        try {
+                            new SigninStore(this).delete(e.id);
+                        } catch (Throwable ignored) {
+                        }
+                        renderLog();
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return true;
+        });
         return row;
     }
 
@@ -621,6 +685,8 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "请至少开启一个站点", Toast.LENGTH_SHORT).show();
             return;
         }
+        signingIn = true;
+        renderHome();
         launchSignin(new Intent(this, SigninService.class));
     }
 

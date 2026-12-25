@@ -43,8 +43,8 @@ public class SigninStore extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldV, int newV) {
-        db.execSQL("DROP TABLE IF EXISTS " + T);
-        onCreate(db);
+        // 不删表：签到记录是用户数据，升级必须保留。
+        // 未来如需改表结构，在这里做增量迁移（ALTER TABLE ADD COLUMN ...）。
     }
 
     /** 一条签到记录。 */
@@ -73,14 +73,40 @@ public class SigninStore extends SQLiteOpenHelper {
         try {
             getWritableDatabase().insert(T, null, v);
         } catch (Throwable ignored) {}
+        prune(90);
+    }
+
+    /** 只保留最近 keepDays 天的记录，避免数据库无限增长。 */
+    private void prune(int keepDays) {
+        try {
+            getWritableDatabase().delete(T, "ts < ?",
+                    new String[]{String.valueOf(System.currentTimeMillis() - keepDays * 86400000L)});
+        } catch (Throwable ignored) {}
+    }
+
+    /** 删除一条记录。 */
+    public void delete(long id) {
+        try {
+            getWritableDatabase().delete(T, "id=?", new String[]{String.valueOf(id)});
+        } catch (Throwable ignored) {}
     }
 
     /** 按时间倒序读取记录。 */
     public List<Entry> recent(int limit) {
+        return recent(limit, false);
+    }
+
+    /**
+     * 按时间倒序读取记录。
+     *
+     * @param onlyFailed true 时只返回非成功记录（失败/登录失效/地区不可用）
+     */
+    public List<Entry> recent(int limit, boolean onlyFailed) {
         List<Entry> out = new ArrayList<>();
         Cursor c = null;
         try {
-            c = getReadableDatabase().query(T, null, null, null, null, null,
+            String selection = onlyFailed ? "status NOT IN ('SUCCESS','ALREADY')" : null;
+            c = getReadableDatabase().query(T, null, selection, null, null, null,
                     "ts DESC", String.valueOf(limit));
             while (c.moveToNext()) {
                 Entry e = new Entry();

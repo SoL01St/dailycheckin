@@ -80,28 +80,29 @@ public final class SigninNotify {
     public static void notifyResult(Context c, int done, int total,
                                     List<String> rows, List<String> failed,
                                     List<String> needLogin, List<String> needLoginHosts,
-                                    boolean automatic) {
+                                    List<String> region, boolean automatic) {
         try {
             ensureChannels(c);
             NotificationManager m = nm(c);
             if (m == null) return;
+            if (region == null) region = new ArrayList<>();
+            if (failed == null) failed = new ArrayList<>();
+            if (needLogin == null) needLogin = new ArrayList<>();
 
             String prefix = automatic ? "自动签到完成" : "签到完成";
-            String title;
-            if (failed.isEmpty() && needLogin.isEmpty()) {
-                title = prefix + " · 今日全部完成";
-            } else if (failed.isEmpty()) {
-                title = prefix + " · " + needLogin.size() + " 个需要重新登录";
-            } else if (needLogin.isEmpty()) {
-                title = prefix + " · " + failed.size() + " 个失败";
-            } else {
-                title = prefix + " · " + failed.size() + " 个失败、"
-                        + needLogin.size() + " 个需要重新登录";
+            StringBuilder t = new StringBuilder(prefix);
+            if (!failed.isEmpty()) t.append(" · ").append(failed.size()).append(" 个失败");
+            if (!needLogin.isEmpty()) t.append(" · ").append(needLogin.size()).append(" 个需要重新登录");
+            if (!region.isEmpty()) t.append(" · ").append(region.size()).append(" 个地区不可用");
+            if (failed.isEmpty() && needLogin.isEmpty() && region.isEmpty()) {
+                t.append(" · 今日全部完成");
             }
+            String title = t.toString();
             StringBuilder sb = new StringBuilder();
             sb.append("今日 ").append(done).append("/").append(total).append(" 已完成");
             if (!failed.isEmpty()) sb.append(" · 失败 ").append(failed.size());
             if (!needLogin.isEmpty()) sb.append(" · 待登录 ").append(needLogin.size());
+            if (!region.isEmpty()) sb.append(" · 地区不可用 ").append(region.size());
 
             Notification.Builder b = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(c, CH_RESULT)

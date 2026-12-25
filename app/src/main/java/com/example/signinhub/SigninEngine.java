@@ -30,6 +30,10 @@ import java.util.regex.Pattern;
 public class SigninEngine {
     private final Context ctx;
 
+    /** 同一进程内只允许一轮签到，避免手动/自动/重试并发写记录、重复请求。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean RUNNING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
     private static final String TAG = "SigninService";
     private static final String AUTO_PREFS = "signin";
     private static final String KEY_AUTO_STATE = "auto_last_state";
@@ -88,6 +92,21 @@ public class SigninEngine {
      * @param onDone    结束时回调，可为 null
      */
     public void execute(String single, boolean automatic, Runnable onDone) {
+        execute(single, automatic, onDone, true);
+    }
+
+    /**
+     * @param notify false 时不发汇总通知（供批量重试静默单站后统一发一次）
+     */
+    public void execute(String single, boolean automatic, Runnable onDone, boolean notify) {
+        if (!RUNNING.compareAndSet(false, true)) {
+            Log.i(TAG, "another signin is running, skip");
+            // 互斥跳过也要发 DONE 广播，否则首页「签到中…」按钮状态恢复不了
+            try { ctx.sendBroadcast(new Intent(ACTION_DONE).setPackage(ctx.getPackageName())); } catch (Throwable ignored) {}
+            if (onDone != null) onDone.run();
+            return;
+        }
+        try {
         final List<String[]> targets = new ArrayList<>();
         if (automatic) {
             ctx.getSharedPreferences(AUTO_PREFS, Context.MODE_PRIVATE).edit()
@@ -369,31 +388,82 @@ public class SigninEngine {
                     ctx.sendBroadcast(new Intent(ACTION_DONE).setPackage(ctx.getPackageName()));
                 } catch (Throwable ignored) {}
                 // 汇总通知 + 登录失效提醒（仅整轮跑完才发，避免中途异常误导）
-                if (completed) {
-                    try {
-                        // 用「今日真实完成数 / 已启用站点数」而不是本轮的局部数字，
-                        // 这样单站重试时通知也不会显示成「今日 1/1 已完成」。
-                        int enabledCount = 0, doneCount = 0;
-                        for (String[] st : SITES) {
-                            if (!ctx.getSharedPreferences(AUTO_PREFS, Context.MODE_PRIVATE)
-                                    .getBoolean("site_enabled_" + st[0], true)) continue;
-                            enabledCount++;
-                            SigninStore.Entry en = store.successfulToday(st[0]);
-                            if (en != null) doneCount++;
-                        }
-                        SigninNotify.notifyResult(ctx, doneCount, enabledCount,
-                                rows, failedHosts, needLoginNames, needLoginHosts, automatic);
-                        if (needLoginHosts.isEmpty()) {
-                            SigninNotify.clearAlert(ctx);
-                        } else {
-                            SigninNotify.notifyNeedLogin(ctx, needLoginHosts);
-                        }
-                    } catch (Throwable e) {
+                if (notify && completed) {
+                    try { notifySummary(ctx, automatic); } catch (Throwable e) {
                         Log.w(TAG, "notify failed: " + e);
                     }
                 }
                 if (onDone != null) onDone.run();
             }
+        } finally {
+            RUNNING.set(false);
+        }
+    }
+
+    /**
+     * 从数据库读今日真实状态，汇总成一条通知；同时回写首页自动签到卡的状态。
+     *
+     * 单一数据源：以数据库里今天的记录为准，而不是本轮内存里的局部计数，
+     * 这样单站重试、跳过已签站点、地区不可用等情况都能得到正确结论。
+     */
+    public static void notifySummary(Context ctx, boolean automatic) {
+        SigninStore store = new SigninStore(ctx);
+        SharedPreferences p = ctx.getSharedPreferences("signin", Context.MODE_PRIVATE);
+        List<String> rows = new ArrayList<>();
+        List<String> failedHosts = new ArrayList<>();
+        List<String> needLoginNames = new ArrayList<>();
+        List<String> needLoginHosts = new ArrayList<>();
+        List<String> regionNames = new ArrayList<>();
+        int enabledCount = 0, doneCount = 0;
+        for (String[] st : SITES) {
+            String host = st[0], name = st[1];
+            if (!p.getBoolean("site_enabled_" + host, true)) continue;
+            enabledCount++;
+            SigninStore.Entry e = store.latest(host);
+            if (e == null) continue;
+            String s = e.status == null ? "" : e.status;
+            if ("SUCCESS".equals(s)) {
+                doneCount++;
+                rows.add(name + " · 签到成功" + (e.delta > 0 ? " +" + trimNum(e.delta) : ""));
+            } else if ("ALREADY".equals(s)) {
+                doneCount++;
+                rows.add(name + " · 今日早签过");
+            } else if ("EXPIRED".equals(s) || "NO_TOKEN".equals(s)) {
+                needLoginNames.add(name);
+                needLoginHosts.add(host);
+                rows.add(name + " · 登录失效，需重新登录");
+            } else if ("REGION".equals(s)) {
+                regionNames.add(name);
+                rows.add(name + " · 当前地区不可用");
+            } else if ("FAIL".equals(s)) {
+                failedHosts.add(host);
+                rows.add(name + " · 失败：" + shortReason(e.detail));
+            }
+        }
+        SigninNotify.notifyResult(ctx, doneCount, enabledCount, rows, failedHosts,
+                needLoginNames, needLoginHosts, regionNames, automatic);
+        if (needLoginHosts.isEmpty()) SigninNotify.clearAlert(ctx);
+        else SigninNotify.notifyNeedLogin(ctx, needLoginHosts);
+        // 回写首页「自动签到」卡片状态（重试成功后卡片不再显示旧的失败）
+        String state, detail;
+        if (enabledCount == 0) { state = "SKIPPED"; detail = "没有启用的站点"; }
+        else if (failedHosts.isEmpty() && needLoginHosts.isEmpty() && regionNames.isEmpty()
+                && doneCount >= enabledCount) {
+            state = "SUCCESS"; detail = "签到完成：已完成 " + doneCount + "/" + enabledCount + " 个";
+        } else if (doneCount == 0) {
+            state = "FAIL"; detail = "签到完成：已完成 0/" + enabledCount + " 个";
+        } else {
+            state = "PARTIAL"; detail = "签到完成：已完成 " + doneCount + "/" + enabledCount + " 个";
+        }
+        StringBuilder tail = new StringBuilder();
+        if (!failedHosts.isEmpty()) tail.append("，失败 ").append(failedHosts.size()).append(" 个");
+        if (!needLoginHosts.isEmpty()) tail.append("，").append(needLoginHosts.size()).append(" 个需重新登录");
+        if (!regionNames.isEmpty()) tail.append("，").append(regionNames.size()).append(" 个地区不可用");
+        if (tail.length() > 0) detail = detail + tail;
+        ctx.getSharedPreferences("signin", Context.MODE_PRIVATE).edit()
+                .putString("auto_last_state", state)
+                .putString("auto_last_detail", detail)
+                .putLong("auto_last_finished", System.currentTimeMillis()).apply();
     }
     private static double round2(double v) {
         return Math.round(v * 100.0) / 100.0;

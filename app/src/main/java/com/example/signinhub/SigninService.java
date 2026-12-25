@@ -52,10 +52,12 @@ public class SigninService extends Service {
         new Thread(() -> {
             try {
                 if (retryHosts != null && retryHosts.length > 0) {
-                    // 通知里的「重试失败项」：逐个站点重试；每次单站跑完自己发结果通知
+                    // 通知里的「重试失败项」：逐个站点静默重试，最后统一发一条汇总通知
+                    SigninEngine engine = new SigninEngine(getApplicationContext());
                     for (String host : retryHosts) {
-                        new SigninEngine(getApplicationContext()).execute(host, false, null);
+                        engine.execute(host, false, null, false);
                     }
+                    try { SigninEngine.notifySummary(getApplicationContext(), false); } catch (Throwable ignored) {}
                 } else {
                     new SigninEngine(getApplicationContext()).execute(single, automatic, () ->
                             handler.post(this::cleanup));

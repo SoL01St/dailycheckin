@@ -4,6 +4,16 @@ dependencies {
     implementation 'androidx.work:work-runtime:2.10.0'
 }
 
+// 签名凭据不写进仓库：优先读仓库根目录的 keystore.properties（已被 .gitignore 忽略），
+// 其次读环境变量 SIGNHUB_PASS / SIGNHUB_ALIAS / SIGNHUB_JKS。
+def ksProps = new Properties()
+def ksFile = rootProject.file('keystore.properties')
+if (ksFile.exists()) ksFile.withInputStream { ksProps.load(it) }
+def ksStorePass = ksProps.getProperty('storePassword') ?: System.getenv('SIGNHUB_PASS') ?: ''
+def ksKeyPass = ksProps.getProperty('keyPassword') ?: ksStorePass
+def ksAlias = ksProps.getProperty('keyAlias') ?: System.getenv('SIGNHUB_ALIAS') ?: 'signinhub'
+def ksPath = ksProps.getProperty('storeFile') ?: System.getenv('SIGNHUB_JKS') ?: '../signinhub.jks'
+
 android {
     namespace 'io.github.sol01st.dailycheckin'
     compileSdk 35
@@ -12,16 +22,16 @@ android {
         applicationId 'io.github.sol01st.dailycheckin'
         minSdk 27
         targetSdk 35
-        versionCode 3
-        versionName '1.2'
+        versionCode 4
+        versionName '1.3'
     }
 
     signingConfigs {
         release {
-            storeFile file('../signinhub.jks')
-            storePassword 'signinhub123'
-            keyAlias 'signinhub'
-            keyPassword 'signinhub123'
+            storeFile file(ksPath)
+            storePassword ksStorePass
+            keyAlias ksAlias
+            keyPassword ksKeyPass
         }
     }
 
