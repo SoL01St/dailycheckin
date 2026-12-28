@@ -77,6 +77,10 @@ public class SigninEngine {
                     "https://jarvisai.to/perks/api/checkin",
                     "https://jarvisai.to/perks/api/status",
                     "https://jarvisai.to/api/v1/auth/me"},
+            {"arcabox.org", "方舟Ai",
+                    "https://arcabox.org/api/v1/user/points/checkin",
+                    "https://arcabox.org/api/v1/user/points",
+                    "https://arcabox.org/api/v1/user/points"},
     };
 
 
@@ -292,6 +296,36 @@ public class SigninEngine {
                                     } else if ("SUCCESS".equals(status)) {
                                         status = "FAIL";
                                         detail = "接口返回成功，但状态未确认已签到";
+                                    }
+                                }
+                            } else if ("arcabox.org".equals(host)) {
+                                String before = httpGet(meEndpoint, token);
+                                double beforeBalance = extractBalance(before);
+                                double beforeReward = arcadeReward(before);
+                                if (beforeReward > 0) {
+                                    status = "ALREADY";
+                                    balance = beforeBalance;
+                                    delta = beforeReward;
+                                    detail = "今日已签到，到账 " + trimNum(beforeReward) + " 积分";
+                                } else {
+                                    String resp = postCheckin(endpoint, token);
+                                    status = classify(resp);
+                                    detail = shortMsg(resp);
+                                    Log.i(TAG, host + " points checkin -> " + status + " " + resp);
+                                    String after = httpGet(meEndpoint, token);
+                                    double afterBalance = extractBalance(after);
+                                    double afterReward = arcadeReward(after);
+                                    balance = afterBalance;
+                                    if (afterReward > 0) {
+                                        status = "SUCCESS";
+                                        delta = afterReward;
+                                        detail = "已到账 " + trimNum(afterReward) + " 积分";
+                                    } else if ("ALREADY".equals(status)) {
+                                        status = "ALREADY";
+                                        detail = "今日已签到";
+                                    } else if ("SUCCESS".equals(status)) {
+                                        status = "FAIL";
+                                        detail = "接口返回成功，但未确认积分到账";
                                     }
                                 }
                             } else {
@@ -519,6 +553,19 @@ public class SigninEngine {
             Log.w(TAG, "fetchBalance failed: " + e);
         }
         return -1;
+    }
+
+    /** 方舟Ai /api/v1/user/points：checkin.today_reward > 0 表示今日已签并给出到账积分。 */
+    private double arcadeReward(String body) {
+        try {
+            JSONObject o = new JSONObject(body);
+            JSONObject data = o.optJSONObject("data");
+            if (data == null) data = o;
+            JSONObject c = data.optJSONObject("checkin");
+            return c == null ? -1 : c.optDouble("today_reward", -1);
+        } catch (Throwable e) {
+            return -1;
+        }
     }
 
     /** JarvisAI /perks/api/status：checkin.done 表示今天是否已签。 */

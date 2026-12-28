@@ -50,12 +50,14 @@ public class MainActivity extends Activity {
     static final String OM_HOST = "openminds.one";
     static final String OAI_HOST = "sub.omniai.cc";
     static final String JV_HOST = "jarvisai.to";
+    static final String ARCA_HOST = "arcabox.org";
 
     private static final String AF_URL = "https://apifuli.com/checkin";
     private static final String XC_URL = "https://xingchiapi.com/dashboard";
     private static final String OM_URL = "https://openminds.one/login?redirect=%2Fdashboard";
     private static final String OAI_URL = "https://sub.omniai.cc/login?redirect=%2Fcustom%2Fdaily-checkin";
     private static final String JV_URL = "https://jarvisai.to/login?redirect=%2Fdashboard";
+    private static final String ARCA_URL = "https://arcabox.org/login?redirect=%2Fdashboard";
 
     private static final String TAOBAO_COIN_URI =
             "taobao://pages.m.taobao.com/wow/z/tmtjb/town/home?spm=a2141.1.iconsv5.2"
@@ -70,9 +72,10 @@ public class MainActivity extends Activity {
             {OM_HOST, "OpenMinds", OM_URL},
             {OAI_HOST, "OmniAi", OAI_URL},
             {JV_HOST, "JarvisAI", JV_URL},
+            {ARCA_HOST, "方舟Ai", ARCA_URL},
     };
     private static final String[] DEFAULT_SITE_ORDER = {
-            AF_HOST, XC_HOST, OM_HOST, OAI_HOST, JV_HOST
+            AF_HOST, XC_HOST, OM_HOST, OAI_HOST, JV_HOST, ARCA_HOST
     };
     private static final String PREF_SITE_ORDER = "site_order";
 
