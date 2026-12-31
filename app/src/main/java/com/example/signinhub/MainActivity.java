@@ -37,7 +37,7 @@ import java.util.Set;
 /**
  * 每日签到 —— 一屏概览 + 紧凑站点行。
  *
- * 首页：顶部「今日进度」卡（进度环 / 连续天数 / 今日到账 / 近 7 日柱图），
+ * 首页：顶部「今日进度」卡（进度环 / 连续天数），
  *      下面是紧凑站点行（一屏放得下全部站点）与两个 App 入口。
  * 记录：按日期分组的签到日志。
  *
@@ -281,7 +281,7 @@ public class MainActivity extends Activity {
 
     }
 
-    /** 今日进度卡：进度环 + 连续/到账 + 一键签到。 */
+    /** 今日进度卡：进度环 + 连续天数 + 一键签到。 */
     private View buildProgressCard() {
         LinearLayout card = ui.row();
         card.setBackground(ui.fill(ui.card, 16));
@@ -298,10 +298,6 @@ public class MainActivity extends Activity {
             SigninStore.Entry e = store.latest(host);
             if (e != null && ("SUCCESS".equals(e.status) || "ALREADY".equals(e.status))) done++;
         }
-        double todayGain = 0;
-        Map<String, Double> gains = store.dailyGains(7);
-        List<Double> weekValues = new ArrayList<>(gains.values());
-        if (!weekValues.isEmpty()) todayGain = weekValues.get(weekValues.size() - 1);
         int streak = store.streak();
 
         // 左：进度环 + 中间数字
@@ -327,13 +323,15 @@ public class MainActivity extends Activity {
         ringBox.addView(inside, inLp);
         card.addView(ringBox, new LinearLayout.LayoutParams(size, size));
 
-        // 中：连续天数 + 今日到账
+        // 中：连续天数
         LinearLayout mids = ui.column();
+        mids.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, -2, 1f);
         midLp.leftMargin = ui.dp(12);
         card.addView(mids, midLp);
 
         LinearLayout line1 = ui.row();
+        line1.setGravity(Gravity.CENTER_VERTICAL);
         if (streak > 0) {
             line1.addView(ui.text("连续 ", 12, ui.muted, false));
             line1.addView(ui.text(streak + " 天", 15, ui.ink, true));
@@ -341,11 +339,6 @@ public class MainActivity extends Activity {
             line1.addView(ui.text("今天还没签到", 13, ui.muted, false));
         }
         mids.addView(line1);
-        LinearLayout line2 = ui.row();
-        line2.addView(ui.text("今日到账 ", 11, ui.muted, false));
-        line2.addView(ui.text(todayGain > 0 ? "+" + trimNum(todayGain) : "—",
-                13, todayGain > 0 ? ui.accent : ui.muted, true));
-        ui.add(mids, line2, 3);
 
         // 右：一键签到（原「近 7 日」概览位置）
         TextView all;
@@ -782,7 +775,18 @@ public class MainActivity extends Activity {
                 if (known.remove(host)) out.add(host);
             }
         }
-        for (String host : DEFAULT_SITE_ORDER) if (known.contains(host)) out.add(host);
+        // 后续新增的站点按默认顺序插到它的前一个站点后面（老用户已保存的顺序里没有新站，直接追加到末尾不直观）
+        for (int i = 0; i < DEFAULT_SITE_ORDER.length; i++) {
+            String host = DEFAULT_SITE_ORDER[i];
+            if (!known.remove(host)) continue;
+            int pos = -1;
+            for (int j = i - 1; j >= 0; j--) {
+                int k = out.indexOf(DEFAULT_SITE_ORDER[j]);
+                if (k >= 0) { pos = k + 1; break; }
+            }
+            if (pos >= 0) out.add(pos, host);
+            else out.add(host);
+        }
         return out;
     }
 
