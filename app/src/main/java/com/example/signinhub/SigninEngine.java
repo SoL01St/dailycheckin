@@ -81,6 +81,10 @@ public class SigninEngine {
                     "https://arcabox.org/api/v1/user/points/checkin",
                     "https://arcabox.org/api/v1/user/points",
                     "https://arcabox.org/api/v1/user/points"},
+            {"mz.rqez.cn", "明珠Ai",
+                    "https://mz.rqez.cn/campaign/api/checkin",
+                    "https://mz.rqez.cn/campaign/api/status",
+                    "https://mz.rqez.cn/campaign/api/status"},
     };
 
 
@@ -298,6 +302,44 @@ public class SigninEngine {
                                         detail = "接口返回成功，但状态未确认已签到";
                                     }
                                 }
+                            } else if ("mz.rqez.cn".equals(host)) {
+                                // 明珠Ai「十亿启航」：status.today_checked 表示今天是否已签，
+                                // 余额是活动 Token 数（每日 1 亿）。
+                                String before = httpGet(meEndpoint, token);
+                                double beforeBalance = extractBalance(before);
+                                if (mzCheckedIn(before)) {
+                                    status = "ALREADY";
+                                    balance = beforeBalance;
+                                    detail = "今日已签到" + mzStreakText(before);
+                                } else if (before.contains("请先登录")
+                                        || before.contains("Unauthorized")
+                                        || before.contains("UNAUTHORIZED")) {
+                                    status = "EXPIRED";
+                                    detail = "登录已过期";
+                                } else {
+                                    String resp = postCheckin(endpoint, token);
+                                    status = classifyMz(resp);
+                                    detail = shortMsg(resp);
+                                    Log.i(TAG, host + " campaign checkin -> " + status + " " + resp);
+                                    String after = httpGet(meEndpoint, token);
+                                    double afterBalance = extractBalance(after);
+                                    balance = afterBalance;
+                                    if (mzCheckedIn(after)) {
+                                        status = "SUCCESS";
+                                        if (beforeBalance >= 0 && afterBalance >= beforeBalance) {
+                                            delta = afterBalance - beforeBalance;
+                                            detail = "已到账 " + mzTokensText(delta)
+                                                    + " Token" + mzStreakText(after);
+                                        } else {
+                                            detail = "今日已签到" + mzStreakText(after);
+                                        }
+                                    } else if ("ALREADY".equals(status)) {
+                                        detail = "今日已签到";
+                                    } else if ("SUCCESS".equals(status)) {
+                                        status = "FAIL";
+                                        detail = "接口返回成功，但未确认签到状态";
+                                    }
+                                }
                             } else if ("arcabox.org".equals(host)) {
                                 String before = httpGet(meEndpoint, token);
                                 double beforeBalance = extractBalance(before);
@@ -458,7 +500,7 @@ public class SigninEngine {
             String s = e.status == null ? "" : e.status;
             if ("SUCCESS".equals(s)) {
                 doneCount++;
-                rows.add(name + " · 签到成功" + (e.delta > 0 ? " +" + trimNum(e.delta) : ""));
+                rows.add(name + " · 签到成功" + (e.delta > 0 ? " +" + MainActivity.prettyNum(e, e.delta) : ""));
             } else if ("ALREADY".equals(s)) {
                 doneCount++;
                 rows.add(name + " · 今日早签过");
@@ -566,6 +608,44 @@ public class SigninEngine {
         } catch (Throwable e) {
             return -1;
         }
+    }
+
+    /** 明珠Ai /campaign/api/status：today_checked 表示今天是否已签。 */
+    private boolean mzCheckedIn(String body) {
+        try {
+            JSONObject o = new JSONObject(body);
+            return o.optBoolean("today_checked", false);
+        } catch (Throwable e) {
+            return body.contains("\"today_checked\":true");
+        }
+    }
+
+    /** 明珠Ai 连签天数文案。 */
+    private String mzStreakText(String body) {
+        try {
+            int streak = new JSONObject(body).optInt("streak", 0);
+            return streak > 0 ? "（连签 " + streak + " 天）" : "";
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** Token 数转好读的中文：整亿显示为「1 亿」，其它原样。 */
+    private String mzTokensText(double tokens) {
+        if (tokens >= 100000000.0 && tokens % 100000000.0 == 0) {
+            return trimNum(tokens / 100000000.0) + " 亿";
+        }
+        return trimNum(tokens);
+    }
+
+    /** 明珠Ai 签到接口归类。 */
+    private String classifyMz(String resp) {
+        if (resp.startsWith("401") || resp.contains("请先登录")
+                || resp.contains("Unauthorized")) return "EXPIRED";
+        if (resp.contains("今日已签到") || resp.contains("已经签到")
+                || resp.contains("already")) return "ALREADY";
+        if (resp.startsWith("200")) return "SUCCESS";
+        return "FAIL";
     }
 
     /** JarvisAI /perks/api/status：checkin.done 表示今天是否已签。 */

@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
     static final String OAI_HOST = "sub.omniai.cc";
     static final String JV_HOST = "jarvisai.to";
     static final String ARCA_HOST = "arcabox.org";
+    static final String MZ_HOST = "mz.rqez.cn";
 
     private static final String AF_URL = "https://apifuli.com/checkin";
     private static final String XC_URL = "https://xingchiapi.com/dashboard";
@@ -58,6 +59,7 @@ public class MainActivity extends Activity {
     private static final String OAI_URL = "https://sub.omniai.cc/login?redirect=%2Fcustom%2Fdaily-checkin";
     private static final String JV_URL = "https://jarvisai.to/login?redirect=%2Fdashboard";
     private static final String ARCA_URL = "https://arcabox.org/login?redirect=%2Fdashboard";
+    private static final String MZ_URL = "https://mz.rqez.cn/login?redirect=%2Fdashboard";
 
     private static final String TAOBAO_COIN_URI =
             "taobao://pages.m.taobao.com/wow/z/tmtjb/town/home?spm=a2141.1.iconsv5.2"
@@ -73,9 +75,10 @@ public class MainActivity extends Activity {
             {OAI_HOST, "OmniAi", OAI_URL},
             {JV_HOST, "JarvisAI", JV_URL},
             {ARCA_HOST, "方舟Ai", ARCA_URL},
+            {MZ_HOST, "明珠Ai", MZ_URL},
     };
     private static final String[] DEFAULT_SITE_ORDER = {
-            AF_HOST, XC_HOST, OM_HOST, OAI_HOST, JV_HOST, ARCA_HOST
+            AF_HOST, XC_HOST, OM_HOST, OAI_HOST, JV_HOST, ARCA_HOST, MZ_HOST
     };
     private static final String PREF_SITE_ORDER = "site_order";
 
@@ -877,8 +880,8 @@ public class MainActivity extends Activity {
     private String statusLine(SigninStore.Entry e) {
         if (e == null) return "今天还没签";
         StringBuilder sb = new StringBuilder(statusShort(e.status));
-        if (e.delta > 0) sb.append(" +").append(trimNum(e.delta));
-        if (e.balance >= 0) sb.append(" · ").append(trimNum(e.balance));
+        if (e.delta > 0) sb.append(" +").append(prettyNum(e, e.delta));
+        if (e.balance >= 0) sb.append(" · ").append(prettyNum(e, e.balance));
         return sb.toString();
     }
 
@@ -921,12 +924,30 @@ public class MainActivity extends Activity {
 
     private String balanceText(SigninStore.Entry e) {
         StringBuilder sb = new StringBuilder();
-        if (e.delta > 0) sb.append("+").append(trimNum(e.delta));
+        if (e.delta > 0) sb.append("+").append(prettyNum(e, e.delta));
         if (e.balance >= 0) {
             if (sb.length() > 0) sb.append(" · ");
-            sb.append(trimNum(e.balance));
+            sb.append(prettyNum(e, e.balance));
         }
         return sb.toString();
+    }
+
+    /** 明珠Ai 的余额/到账是活动 Token 数，用「亿 / 万」显示比一长串数字好读。 */
+    static String prettyNum(SigninStore.Entry e, double v) {
+        if (e != null && "mz.rqez.cn".equals(e.host)) {
+            if (v >= 100000000.0) return trimDec(v / 100000000.0) + "亿";
+            if (v >= 10000.0) return trimDec(v / 10000.0) + "万";
+            return trimDec(v);
+        }
+        return trimNum(v);
+    }
+
+    static String trimDec(double v) {
+        if (v == Math.floor(v) && !Double.isInfinite(v)) return String.valueOf((long) v);
+        String s = String.format(java.util.Locale.US, "%.2f", v);
+        if (s.endsWith("0")) s = s.substring(0, s.length() - 1);
+        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        return s;
     }
 
     static String trimNum(double v) {
